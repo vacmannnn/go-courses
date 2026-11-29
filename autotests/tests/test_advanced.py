@@ -42,9 +42,13 @@ class AdvancedTests(unittest.TestCase):
             self.assertEqual(ci.detect_task(str(number)), "task" + str(number))
             self.assertEqual(ci.detect_task("task" + str(number)), "task" + str(number))
 
-    def test_does_not_extract_arbitrary_issue_number(self):
-        with self.assertRaises(ValueError):
-            ci.detect_task("Fix issue3")
+    def test_extracts_number_without_word_boundaries(self):
+        self.assertEqual(ci.detect_task("Fix issue3"), "task3")
+
+    def test_rejects_different_numbers_anywhere_in_title(self):
+        for title in ("ДЗ3 issue4", "ДЗ3 версия2", "ДЗ0 task3"):
+            with self.subTest(title=title), self.assertRaises(ValueError):
+                ci.detect_task(title)
 
     def test_numbered_module_selection(self):
         for number in (1, 2, 3):
