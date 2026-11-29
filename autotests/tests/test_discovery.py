@@ -30,7 +30,8 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_pr_titles(self):
         for title in ("3", "03", "ДЗ 3", "ДЗ №3: HTTP API", "Homework 3", "task3",
-                      "task-3 — HTTP API", "task_03", "Решение task3", "task3-fix"):
+                      "task-3 — HTTP API", "task_03", "Решение task3", "task3-fix",
+                      "ДЗ3", "hw3", "homework3", "homework_03", "HW03", "дз№3"):
             with self.subTest(title=title):
                 self.assertEqual(ci.detect_task(title), "task3")
 
@@ -45,6 +46,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_repeated_homework_number_is_unambiguous(self):
         self.assertEqual(ci.detect_task("ДЗ 3 (task3)"), "task3")
+        self.assertEqual(ci.detect_task("ДЗ03 (task3)"), "task3")
 
     def test_unimplemented_task_fails(self):
         with self.assertRaisesRegex(ValueError, "пока не реализованы"):

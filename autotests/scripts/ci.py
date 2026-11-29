@@ -21,13 +21,13 @@ def tasks_in(value):
 
 
 def detect_task(title):
-    tasks = {"task" + match for match in TASK_PATTERN.findall(title)}
-    tasks.update("task" + str(int(number))
-                 for number in re.findall(r"(?<!\w)0*([1-9][0-9]*)(?!\w)", title))
-    if len(tasks) != 1:
+    numbers = {int(number) for number in re.findall(r"[0-9]+", title)}
+
+    if len(numbers) != 1:
         raise ValueError("Не удалось определить одно ДЗ по заголовку PR {!r}. "
-                         "Укажите в заголовке один номер ДЗ: например, 'ДЗ 3' или 'task3'.".format(title))
-    task = tasks.pop()
+                         "Укажите в заголовке один номер ДЗ: например, 'ДЗ3' или 'task3'.".format(title))
+
+    task = "task" + str(numbers.pop())
     if task not in SUPPORTED:
         raise ValueError("Для {} тесты пока не реализованы. Проверка не может считаться успешной.".format(task))
     return task
