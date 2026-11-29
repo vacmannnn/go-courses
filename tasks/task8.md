@@ -45,3 +45,9 @@
 Отметка за задание снижается при более поздней сдаче задания (1 балл за каждые 2 недели опоздания).
 
 Дедлайн: 1 неделя
+
+### Материалы
+
+- [HTTP Redirects in Go](https://freshman.tech/snippets/go/http-redirect/)
+- [Go Web Examples: Templates](https://gowebexamples.com/templates/)
+- [Создание веб-приложений на Go](https://metanit.com/go/web/2.1.php)
