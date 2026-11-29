@@ -51,3 +51,5 @@
 - [HTTP Redirects in Go](https://freshman.tech/snippets/go/http-redirect/)
 - [Go Web Examples: Templates](https://gowebexamples.com/templates/)
 - [Создание веб-приложений на Go](https://metanit.com/go/web/2.1.php)
+
+HTML-шаблоны страниц можно сгенерировать с помощью нейросети, а затем адаптировать под HTTP-контракт задания и проверить корректность формы, маршрутов и отображения результатов.
