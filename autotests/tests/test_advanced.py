@@ -84,6 +84,24 @@ class AdvancedTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, ">70%"):
             advanced.student_tests([self.root], dict(os.environ, GOWORK="off"), coverage=True)
 
+    def test_coverage_combines_blocks_hit_by_different_packages(self):
+        self.module()
+        self.write("value.go", "package student\n"
+                   "func First() int { return 1 }\n"
+                   "func Second() int { return 2 }\n"
+                   "func Common() int { return 3 }\n"
+                   "func Unused() int { return 4 }\n")
+        for name, value in (("First", 1), ("Second", 2)):
+            self.write(name.lower() + "/value_test.go",
+                       'package client\nimport ("testing"; "example.org/student")\n'
+                       'func TestValue(t *testing.T) { if student.%s() != %d || student.Common() != 3 { t.Fail() } }\n'
+                       % (name, value))
+        env = dict(os.environ, GOWORK="off")
+        message = advanced.student_tests([self.root], env, coverage=True)
+        self.assertIn("75.00%", message)
+        report = advanced.run(["go", "tool", "cover", "-func=course-student-coverage.out"], cwd=self.root, env=env)
+        self.assertEqual(report.split()[-1], "75.0%")
+
     def test_upstream_movies_and_failure(self):
         upstream = advanced.Upstream()
         self.addCleanup(upstream.close)

@@ -529,10 +529,16 @@ def student_tests(modules, env, coverage=False):
             args[2:2] = ["-coverpkg=./...", "-coverprofile=" + str(profile)]
         run(args, cwd=module, env=env, timeout=180)
         if coverage:
+            # With -coverpkg, several test packages can report the same source block.
+            block_sizes = {}
+            covered_blocks = set()
             for line in profile.read_text().splitlines()[1:]:
-                _, count, hits = line.rsplit(" ", 2)
-                statements += int(count)
-                covered += int(count) if int(hits) > 0 else 0
+                block, count, hits = line.rsplit(" ", 2)
+                block_sizes[block] = int(count)
+                if int(hits) > 0:
+                    covered_blocks.add(block)
+            statements += sum(block_sizes.values())
+            covered += sum(block_sizes[block] for block in covered_blocks)
     if coverage:
         ratio = 100 * covered / statements if statements else 0
         require(statements > 0 and ratio > 70, "Student coverage must be >70%, got {:.2f}% ({}/{})".format(ratio, covered, statements))
