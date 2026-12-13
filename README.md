@@ -10,6 +10,8 @@
 - [`lecture5_grpc/`](lecture5_grpc/) — gRPC-клиент и сервер, Protobuf, ошибки,
   deadlines, metadata, interceptors, server streaming и эволюция контракта.
   Команды для демонстраций — в README каждого примера.
+- [`lecture13_monitoring/`](lecture13_monitoring/) — HTTP API каталога со Swagger UI,
+  сбором метрик в Prometheus и готовым дашбордом Grafana.
 
 ## Подключение автоматической проверки
 

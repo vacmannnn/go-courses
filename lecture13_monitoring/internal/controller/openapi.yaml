@@ -1,0 +1,87 @@
+openapi: 3.0.3
+info:
+  title: Каталог фильмов
+  description: Учебный HTTP API для лекции по мониторингу.
+  version: 1.0.0
+servers:
+  - url: /
+paths:
+  /healthz:
+    get:
+      summary: Проверить состояние сервиса
+      responses:
+        '200':
+          description: Сервис работает.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+  /movies:
+    get:
+      summary: Получить список фильмов
+      responses:
+        '200':
+          description: Список фильмов.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Movie'
+  /movies/{id}:
+    get:
+      summary: Получить фильм по ID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            example: 1
+      responses:
+        '200':
+          description: Фильм найден.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Movie'
+        '400':
+          description: Некорректный ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Фильм не найден.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    Movie:
+      type: object
+      required: [id, title, year]
+      properties:
+        id:
+          type: integer
+          example: 1
+        title:
+          type: string
+          example: Inception
+        year:
+          type: integer
+          example: 2010
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: movie not found
