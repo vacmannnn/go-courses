@@ -66,6 +66,15 @@ class ComposeAPITests(unittest.TestCase):
         self.assertEqual(override["catalog-service"]["environment"]["MOVIE_BASE_URL"],
                          "http://host.docker.internal:12345")
 
+    def test_task9_observability_compose_uses_one_catalog(self):
+        services = dict(self.services(), prometheus={"image": "prom/prometheus"},
+                        grafana={"image": "grafana/grafana"}, loki={"image": "grafana/loki"},
+                        alloy={"image": "grafana/alloy"})
+        override = self.compose(services, with_kafka=False)
+        self.assertEqual(set(override), {"catalog-service"})
+        self.assertEqual(override["catalog-service"]["environment"]["MOVIE_BASE_URL"],
+                         "http://host.docker.internal:12345")
+
     def test_task10_compose_passes_fixture_url_to_downloader(self):
         services = dict(self.services(), downloader={"build": "."}, broker={"image": "redpandadata/redpanda"})
         override = self.compose(services, with_kafka=True)

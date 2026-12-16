@@ -209,7 +209,7 @@ class Docker:
             self.redis, port = self.start("redis:7-alpine", 6379)
             eventually(lambda: self.exec(self.redis, "redis-cli", "PING").strip() == "PONG")
             self.env["REDIS_ADDR"] = "127.0.0.1:" + str(port)
-        if number == 9:
+        if number == 10:
             port = free_port()
             self.kafka, _ = self.start("docker.redpanda.com/redpandadata/redpanda:v26.2.4", port,
                 command=["redpanda", "start", "--mode", "dev-container", "--smp", "1",
@@ -270,7 +270,7 @@ class Apps:
                         if labels and labels != {"task" + str(number)}:
                             continue
                         self.entries.append((module, directory))
-        if number < 9:
+        if number < 10:
             require(len(self.entries) == 1, "Expected one main package, found " + repr(self.entries))
             self.catalog, self.downloader = self.entries[0], None
         else:
@@ -516,7 +516,7 @@ class FormParser(html.parser.HTMLParser):
 
 
 def web_ui(base):
-    from task89 import html_search
+    from catalog_checks import html_search
     return html_search(base)
 
 
@@ -668,7 +668,7 @@ def observability_config(source, config):
 
 
 def metrics(base, logs):
-    from task10 import metrics as check_metrics
+    from observability import metrics as check_metrics
     return check_metrics(base, logs)
 
 
@@ -710,7 +710,7 @@ def evaluate(task, source):
                             "Expected all five HTTP regressions to run")
                 case("TestCourseHTTPRegression", regression)
                 case("TestCourseStudentTests", lambda: student_tests(modules, env))
-            elif number in (5, 6, 8, 9):
+            elif number in (5, 6, 8, 10):
                 docker = Docker()
                 cleanup.callback(docker.close)
                 case("TestCourseDependencies", lambda: docker.services(number))
@@ -735,7 +735,7 @@ def evaluate(task, source):
                     with upstream.lock:
                         require(len(upstream.requests) == before, "User API called external upstream instead of PostgreSQL")
                     upstream.offline = False
-                if number != 9:
+                if number != 10:
                     case("TestCourseAPIReadsDatabase", offline_reads)
                 if number == 6:
                     case("TestCourseRedisIndexAndRebuild", lambda: task6_index(apps, docker))
@@ -743,13 +743,13 @@ def evaluate(task, source):
                     case("TestCourseSearchContract", lambda: task6_search_contract(apps.base))
                     case("TestCourseSearchFields", lambda: search(apps.base))
                     case("TestCourseRedisTTL", lambda: cache(apps.base, docker))
-                if number in (8, 9):
+                if number in (8, 10):
                     from catalog_http import catalog_api
-                    from task89 import basic_cache
+                    from catalog_checks import basic_cache
                     case("TestCourseCatalogAPI", lambda: catalog_api(apps.base))
                     case("TestCourseRedisCache", lambda: basic_cache(apps.base, docker))
-                if number == 9:
-                    from task89 import kafka_flow
+                if number == 10:
+                    from catalog_checks import kafka_flow
                     case("TestCourseKafkaFlow", lambda: kafka_flow(docker))
                 def restart():
                     apps.stop()
@@ -772,7 +772,7 @@ def evaluate(task, source):
                                 results = films(apps.base, "/search?" + urllib.parse.urlencode({"q": term}))
                                 expect_search(results, [extended[movie_id - 1]])
                         case("TestCourseIncrementalSearchIndex", new_movie_search)
-                if number in (8, 9):
+                if number in (8, 10):
                     case("TestCourseHTMLSearch", lambda: web_ui(apps.base))
                 case("TestCourseStudentCoverage" if number == 8 else "TestCourseStudentTests",
                      lambda: student_tests(modules, dict(env, MOVIE_BASE_URL=upstream.url), coverage=number == 8))
@@ -783,15 +783,15 @@ def evaluate(task, source):
                     case("TestCourseKubernetesManifests", lambda: kubernetes(workspace))
                 # Construction is inside a named case so configuration failures are reported.
                 stack = []
-                case("TestCourseComposeConfig", lambda: stack.append(Compose(workspace, upstream, with_kafka=number == 10)))
+                case("TestCourseComposeConfig", lambda: stack.append(Compose(workspace, upstream, with_kafka=False)))
                 compose = stack[0]
                 cleanup.callback(compose.close)
-                if number == 10:
+                if number == 9:
                     case("TestCourseObservabilityConfig", lambda: observability_config(workspace, compose.config))
                 case("TestCourseComposeBuildAndStartup", compose.start)
                 from catalog_http import catalog_api
                 case("TestCourseComposeAPI", lambda: catalog_api(compose.base))
-                if number == 10:
+                if number == 9:
                     case("TestCourseHTMLSearch", lambda: web_ui(compose.base))
                     case("TestCourseMetricsAndLogs", lambda: metrics(compose.base, compose.logs()))
                 case("TestCourseStudentTests", lambda: student_tests(modules, env))

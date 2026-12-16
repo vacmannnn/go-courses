@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import advanced
 import check
 import catalog_http
-import task89
+import catalog_checks
 
 
 class SuiteRoutingTests(unittest.TestCase):
@@ -29,8 +29,8 @@ class SuiteRoutingTests(unittest.TestCase):
                          "student_tests", "web_ui", "kubernetes", "observability_config", "metrics", "http", "expect_catalog"):
                 mocks[name] = patches.enter_context(mock.patch.object(advanced, name))
             patches.enter_context(mock.patch.object(advanced, "list_modules", return_value=[source]))
-            kafka = patches.enter_context(mock.patch.object(task89, "kafka_flow"))
-            cache = patches.enter_context(mock.patch.object(task89, "basic_cache"))
+            kafka = patches.enter_context(mock.patch.object(catalog_checks, "kafka_flow"))
+            cache = patches.enter_context(mock.patch.object(catalog_checks, "basic_cache"))
             api = patches.enter_context(mock.patch.object(catalog_http, "catalog_api"))
             docker = mocks["Docker"].return_value
             mocks["http"].return_value = (200, {}, '{"id": 3}')
@@ -47,7 +47,7 @@ class SuiteRoutingTests(unittest.TestCase):
             self.assertEqual("TestCourseStudentCoverage" in names, number == 8)
             self.assertEqual(mocks["student_tests"].call_args.kwargs.get("coverage", False), number == 8)
 
-            if number in (8, 9):
+            if number in (8, 10):
                 self.assertIn("TestCourseCatalogAPI", names)
                 self.assertIn("TestCourseRedisCache", names)
                 cache.assert_called_once_with("http://catalog", docker)
@@ -56,21 +56,21 @@ class SuiteRoutingTests(unittest.TestCase):
                 mocks["Compose"].assert_not_called()
             else:
                 self.assertIn("TestCourseComposeAPI", names)
-                self.assertEqual(mocks["Compose"].call_args.kwargs["with_kafka"], number == 10)
+                self.assertEqual(mocks["Compose"].call_args.kwargs["with_kafka"], False)
                 mocks["Docker"].assert_not_called()
                 mocks["Apps"].assert_not_called()
                 cache.assert_not_called()
 
             self.assertEqual("TestCourseAPIReadsDatabase" in names, number == 8)
-            self.assertEqual("TestCourseKafkaFlow" in names, number == 9)
-            if number == 9:
+            self.assertEqual("TestCourseKafkaFlow" in names, number == 10)
+            if number == 10:
                 kafka.assert_called_once_with(docker)
             else:
                 kafka.assert_not_called()
 
             self.assertEqual("TestCourseKubernetesManifests" in names, number == 7)
-            self.assertEqual("TestCourseObservabilityConfig" in names, number == 10)
-            self.assertEqual("TestCourseMetricsAndLogs" in names, number == 10)
+            self.assertEqual("TestCourseObservabilityConfig" in names, number == 9)
+            self.assertEqual("TestCourseMetricsAndLogs" in names, number == 9)
 
     def test_task7_compose_api_and_manifests(self):
         self.evaluate(7)
@@ -78,16 +78,16 @@ class SuiteRoutingTests(unittest.TestCase):
     def test_task8_one_service_html_and_coverage(self):
         self.evaluate(8)
 
-    def test_task9_kafka_html_and_student_tests(self):
-        self.evaluate(9)
-
-    def test_task10_compose_api_and_observability(self):
+    def test_task10_kafka_html_and_student_tests(self):
         self.evaluate(10)
+
+    def test_task9_compose_api_and_observability(self):
+        self.evaluate(9)
 
 
 class NativeStartupTests(unittest.TestCase):
-    def test_only_task9_starts_a_broker_for_native_apps(self):
-        for number in (8, 9):
+    def test_only_task10_starts_a_broker_for_native_apps(self):
+        for number in (8, 10):
             with self.subTest(number=number), mock.patch.object(advanced, "run"), \
                     mock.patch.object(advanced.Docker, "start", return_value=("dependency", 12345)) as start, \
                     mock.patch.object(advanced.Docker, "exec", return_value="PONG"), \
@@ -96,14 +96,14 @@ class NativeStartupTests(unittest.TestCase):
                 docker = advanced.Docker()
                 docker.services(number)
                 self.assertEqual(start.call_count, 2 if number == 8 else 3)
-                self.assertEqual("KAFKA_BROKERS" in docker.env, number == 9)
+                self.assertEqual("KAFKA_BROKERS" in docker.env, number == 10)
                 if number == 8:
                     rpk.assert_not_called()
                 else:
                     rpk.assert_any_call("topic", "create", "movie_download_tasks")
                     rpk.assert_any_call("topic", "create", "movie_downloaded")
 
-    def test_task8_accepts_one_server_and_task9_requires_both_roles(self):
+    def test_task8_accepts_one_server_and_task10_requires_both_roles(self):
         source = Path("/solution")
         catalog = {"Name": "main", "GoFiles": ["main.go"], "Dir": str(source / "cmd/catalog-service")}
         downloader = {"Name": "main", "GoFiles": ["main.go"], "Dir": str(source / "cmd/downloader-service")}
@@ -111,9 +111,9 @@ class NativeStartupTests(unittest.TestCase):
             packages.return_value = [catalog]
             self.assertIsNone(advanced.Apps(source, [source], 8, {}, None).downloader)
             with self.assertRaisesRegex(AssertionError, "downloader main package"):
-                advanced.Apps(source, [source], 9, {}, None)
+                advanced.Apps(source, [source], 10, {}, None)
             packages.return_value = [catalog, downloader]
-            apps = advanced.Apps(source, [source], 9, {}, None)
+            apps = advanced.Apps(source, [source], 10, {}, None)
             self.assertEqual(apps.catalog[1], Path(catalog["Dir"]))
             self.assertEqual(apps.downloader[1], Path(downloader["Dir"]))
 
