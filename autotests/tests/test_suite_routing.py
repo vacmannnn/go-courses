@@ -26,10 +26,9 @@ class SuiteRoutingTests(unittest.TestCase):
             patches.enter_context(mock.patch.object(check, "copy_solution", side_effect=copy_solution))
             mocks = {}
             for name in ("Docker", "Upstream", "Apps", "Compose", "run", "search", "cache", "task6_index",
-                         "student_tests", "web_ui", "kubernetes", "observability_config", "metrics", "http", "expect_catalog"):
+                         "student_tests", "web_ui", "kubernetes", "http", "expect_catalog"):
                 mocks[name] = patches.enter_context(mock.patch.object(advanced, name))
             patches.enter_context(mock.patch.object(advanced, "list_modules", return_value=[source]))
-            analytics = patches.enter_context(mock.patch.object(catalog_checks, "search_analytics"))
             cache = patches.enter_context(mock.patch.object(catalog_checks, "basic_cache"))
             api = patches.enter_context(mock.patch.object(catalog_http, "catalog_api"))
             docker = mocks["Docker"].return_value
@@ -43,15 +42,15 @@ class SuiteRoutingTests(unittest.TestCase):
             self.assertEqual(code, 0, output)
             events = [json.loads(line) for line in output.splitlines()]
             names = {event["Test"] for event in events}
-            if number == 10:
+            if number in (9, 10):
                 api.assert_not_called()
                 mocks["student_tests"].assert_not_called()
-                analytics.assert_called_once_with("http://catalog", "http://analytics")
+                self.assertEqual(len(names), 11 if number == 9 else 15)
+                mocks["Compose"].return_value.start.assert_called_once_with(smoke=True)
             else:
                 api.assert_called_once_with("http://catalog")
-                analytics.assert_not_called()
                 self.assertEqual(mocks["student_tests"].call_args.kwargs.get("coverage", False), number == 8)
-            self.assertEqual("TestCourseHTMLSearch" in names, number in (8, 9))
+            self.assertEqual("TestCourseHTMLSearch" in names, number == 8)
             self.assertEqual("TestCourseStudentCoverage" in names, number == 8)
 
             if number == 8:
@@ -62,7 +61,7 @@ class SuiteRoutingTests(unittest.TestCase):
                 self.assertEqual(mocks["Apps"].call_args.args[2], number)
                 mocks["Compose"].assert_not_called()
             else:
-                self.assertIn("TestCourseSearchAnalytics" if number == 10 else "TestCourseComposeAPI", names)
+                self.assertIn("TestCourseSearch" if number >= 9 else "TestCourseComposeAPI", names)
                 self.assertEqual(mocks["Compose"].call_args.kwargs["with_kafka"], number == 10)
                 mocks["Docker"].assert_not_called()
                 mocks["Apps"].assert_not_called()
@@ -70,8 +69,8 @@ class SuiteRoutingTests(unittest.TestCase):
 
             self.assertEqual("TestCourseAPIReadsDatabase" in names, number == 8)
             self.assertEqual("TestCourseKubernetesManifests" in names, number == 7)
-            self.assertEqual("TestCourseObservabilityConfig" in names, number == 9)
-            self.assertEqual("TestCourseMetricsAndLogs" in names, number == 9)
+            self.assertEqual("TestCourseCatalogLogs" in names, number == 9)
+            self.assertEqual("TestCourseMetrics" in names, number == 9)
 
     def test_task7_compose_api_and_manifests(self):
         self.evaluate(7)

@@ -42,8 +42,8 @@ make test
 | 6 | `scripts/advanced.py` | HTTP/БД из ДЗ 5, точные результаты по названию и режиссёру, регистр и валидация q, индекс при старте/восстановление, чтение найденных фильмов из БД, TTL и кэш без PostgreSQL, индексация новых фильмов и сброс устаревшего кэша |
 | 7 | `scripts/advanced.py` | Сборка и запуск одного приложения, PostgreSQL и Redis через Compose, API и поиск, структура Kubernetes-манифестов |
 | 8 | `scripts/advanced.py` | Запуск одного приложения, регрессия API, поиска и кэша, студенческие тесты с покрытием >70% и HTML-поиск |
-| 9 | `scripts/advanced.py` | Запуск одного приложения и средств наблюдаемости через Compose, API и HTML-поиск, метрики, JSON-логи, provisioning Grafana и 6 дашбордов |
-| 10 | `scripts/advanced.py` | Compose с Kafka, поиск без результатов, появление запроса в popular-searches и empty-searches, HTTP 200 от top-rated |
+| 9 | `scripts/smoke.py` | 11 проверок запуска, каталога и мониторинга |
+| 10 | `scripts/smoke.py` | 15 проверок запуска, каталога и аналитики |
 
 ДЗ 5, 6 и 8 используют временный контейнер `postgres:16-alpine`. Для ДЗ 6 и 8
 также поднимается `redis:7-alpine`.
@@ -78,8 +78,6 @@ make test
   У catalog должен быть опубликован HTTP-порт.
 - ДЗ 7 — Deployment с `catalog` в имени и `replicas >= 2`, Service с совпадающим
   селектором, ConfigMap, Secret, readiness/liveness probes, requests и limits.
-- ДЗ 9: `/metrics` отдаёт Prometheus text format с числовыми значениями; точные имена метрик свободные.
-  JSON-лог запроса содержит `level`, `msg` и непустой request/correlation id.
 
 HTTP-контракт: `/load-movies?from=N&to=M` → JSON-массив; `/last-movie` → JSON-объект.
 Поля: `id` (число), `title` (строка), `year` (число), `director` (строка).
@@ -101,10 +99,28 @@ HTTP-контракт: `/load-movies?from=N&to=M` → JSON-массив; `/last-
 затем проверяется новый часовой ключ и доступность ответа при остановленном PostgreSQL.
 Регрессии этих проверок находятся в `tests/test_task6.py`.
 
-Общие проверки API находятся в `scripts/catalog_http.py`, проверки HTML, кэша
-и отчётов аналитики — в `scripts/catalog_checks.py`, проверки наблюдаемости — в `scripts/observability.py`.
-Для ДЗ 7–9 проверяются список фильмов, последний фильм со всеми четырьмя полями
-и JSON-поиск. В ДЗ 8 и 9 добавляется проверка HTML-поиска по названию и режиссёру.
+В ДЗ 7 и 8 проверяются список фильмов, последний фильм и JSON-поиск
+(`scripts/catalog_http.py`). В ДЗ 8 дополнительно проверяются HTML-поиск и кэш
+(`scripts/catalog_checks.py`).
+
+### Простые проверки ДЗ 9 и 10
+
+В обоих наборах первые шесть проверок охватывают сборку Go, конфигурацию Compose,
+запуск стека, `/load-movies?from=1&to=3`, `/last-movie` и `/search?q=Solaris`.
+После запуска стека сбой одной ручки не прерывает остальные проверки.
+
+- ДЗ 9 добавляет пять проверок. Это ответы `/` и `/metrics`, непустые логи каталога
+  и два запущенных сервиса Prometheus и Grafana. Для них проверяется статус `running`
+  в Compose по имени сервиса или образа, без запросов к их HTTP API.
+- ДЗ 10 добавляет девять проверок. Это работающий брокер Kafka или Redpanda,
+  поиск по `nomatchxyz`, PUT и DELETE для `/movies/1/like` и `/movies/1/rating`,
+  GET для `/analytics/popular-searches`, `/analytics/empty-searches` и `/analytics/top-rated`.
+
+GET должен вернуть HTTP 2xx и непустое тело. Проходят обычный текст, HTML и JSON,
+в том числе `[]`. Для PUT и DELETE достаточно 2xx, включая 204. Проверка передаёт
+`X-User-ID: 1` при изменениях и пробует оценку 8 в JSON-поле `rating`, параметре
+`?rating=8`, JSON-полях `score` или `value` и в виде числа. Следующий вариант
+используется только при HTTP 400, 415 или 422.
 
 Успешный результат подтверждает прохождение перечисленных проверок.
 Для ДЗ 7–10 используются базовые сценарии: обычная синхронизация, HTTP API,

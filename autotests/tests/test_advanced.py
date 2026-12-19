@@ -158,34 +158,6 @@ class AdvancedTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Compose file"):
             advanced.compose_file(self.root)
 
-    def observability(self):
-        for index in range(6):
-            self.write("grafana/{}.json".format(index), json.dumps({"title": "Dashboard " + str(index), "panels": [{"type": "timeseries"}]}))
-        self.write("grafana/providers.yaml", json.dumps({"providers": [{"name": "course"}]}))
-        self.write("grafana/datasources.yaml", json.dumps({"datasources": [{"name": "Prometheus"}]}))
-        return {"services": {name: {"image": name} for name in ("prometheus", "grafana", "loki", "alloy")}}
-
-    def test_observability_needs_six_dashboards(self):
-        config = self.observability()
-        advanced.observability_config(self.root, config)
-        (self.root / "grafana/5.json").unlink()
-        with self.assertRaisesRegex(AssertionError, "six"):
-            advanced.observability_config(self.root, config)
-
-    def test_observability_rejects_missing_log_collector(self):
-        config = self.observability()
-        del config["services"]["alloy"]
-        with self.assertRaisesRegex(AssertionError, "log collector"):
-            advanced.observability_config(self.root, config)
-
-    def test_metrics_and_structured_logs(self):
-        body = "# TYPE http_requests_total counter\n" + "\n".join(name + " 1" for name in (
-            "http_requests_total", "movie_search_total", "redis_requests_total", "kafka_messages_total", "postgres_queries_total"))
-        with mock.patch.object(advanced, "http", return_value=(200, {}, body)):
-            advanced.metrics("http://example.invalid", '{"level":"INFO","msg":"request","request_id":"abc"}')
-            with self.assertRaisesRegex(AssertionError, "structured"):
-                advanced.metrics("http://example.invalid", "plain text")
-
     def test_missing_suite_number_fails(self):
         result = subprocess.run([sys.executable, str(ROOT / "scripts/check.py"), "11", str(self.root)], capture_output=True)
         self.assertNotEqual(result.returncode, 0)

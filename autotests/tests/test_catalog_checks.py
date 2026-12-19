@@ -1,4 +1,4 @@
-"""Basic regression checks for homework 8–10; no student implementation fixtures."""
+"""Basic regression checks for homework 8; no student implementation fixtures."""
 from pathlib import Path
 import sys
 import tempfile
@@ -8,28 +8,6 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import advanced
 import catalog_checks
-
-
-class SearchAnalyticsTests(unittest.TestCase):
-    def test_search_reaches_both_reports_after_delay(self):
-        calls = []
-
-        def response(url):
-            calls.append(url)
-            if url.startswith("http://catalog/search?q="):
-                return 200, {}, "[]"
-            return 200, {}, "[]" if len(calls) == 2 else calls[0].split("=")[1]
-
-        with mock.patch.object(advanced, "http", side_effect=response):
-            catalog_checks.search_analytics("http://catalog", "http://analytics")
-        self.assertEqual(calls[1:], ["http://analytics/analytics/popular-searches"] * 2 +
-                         ["http://analytics/analytics/empty-searches"])
-
-    def test_unrelated_report_fails(self):
-        with mock.patch.object(advanced, "http", return_value=(200, {}, "[]")), \
-                mock.patch.object(advanced, "eventually", side_effect=lambda action: action()), \
-                self.assertRaisesRegex(AssertionError, "Missing search"):
-            catalog_checks.search_analytics("http://catalog", "http://analytics")
 
 
 class BasicCacheTests(unittest.TestCase):

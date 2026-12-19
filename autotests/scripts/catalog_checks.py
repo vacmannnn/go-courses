@@ -1,22 +1,5 @@
-"""Small happy-path checks for the HTML and Kafka homework steps."""
+"""Small happy-path checks for the HTML and cache homework steps."""
 import urllib.parse
-import uuid
-
-
-def search_analytics(catalog, analytics):
-    from advanced import eventually, expect_search, films, http, require
-
-    query = "missing" + uuid.uuid4().hex[:12]
-    expect_search(films(catalog, "/search?q=" + query), [])
-
-    def contains_query(path):
-        status, _, body = http(analytics + "/analytics/" + path)
-        require(status == 200, "Expected HTTP 200 from " + path)
-        require(query in body.lower(), "Missing search " + query + " in " + path)
-        return True
-
-    for path in ("popular-searches", "empty-searches"):
-        eventually(lambda: contains_query(path))
 
 
 def basic_cache(base, docker):

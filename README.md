@@ -163,8 +163,8 @@ make test
 | 6 | HTTP/БД из ДЗ 5; поиск по названию и режиссёру без лишних результатов, регистр и валидация q; Redis-индекс при старте и восстановление, чтение найденных фильмов из PostgreSQL; TTL около часа и кэш при остановленной БД; индексация новых фильмов и сброс устаревшего кэша |
 | [7](tasks/task7.md) | Docker Compose с каталогом, PostgreSQL и Redis, рабочий API и поиск, структура Kubernetes-манифестов, probes, resources, selectors и реплики |
 | [8](tasks/task8.md) | Запуск каталога с PostgreSQL и Redis, `go test ./...` с покрытием строго >70%, HTML-форма и результаты поиска |
-| [9](tasks/task9.md) | Compose с observability, API и HTML-поиск, /metrics в формате Prometheus, JSON-лог запроса с request id, provisioning и минимум 6 разных непустых дашбордов |
-| [10](tasks/task10.md) | Compose с Kafka, поиск в каталоге, появление запроса в двух отчётах аналитики и доступность top-rated |
+| [9](tasks/task9.md) | 11 проверок. Сборка, Compose, каталог, поиск, главная страница, метрики, логи и запуск Prometheus и Grafana |
+| [10](tasks/task10.md) | 15 проверок. Сборка, Compose, каталог, поиск, Kafka, установка и удаление лайков и оценок, ответы трёх ручек аналитики |
 
 Набор содержит базовые приёмочные проверки для каждого задания.
 Условия [ДЗ 6](tasks/task6.md) согласованы с API [kinosearch](https://github.com/vacmannnn/kinosearch):

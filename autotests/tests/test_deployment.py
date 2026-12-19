@@ -87,12 +87,6 @@ class ComposeAPITests(unittest.TestCase):
         services["analytics-db"] = services.pop("postgres")
         self.assertEqual(set(self.compose(services, with_kafka=True)), {"catalog-service"})
 
-    def test_task10_still_requires_broker(self):
-        services = dict(self.services(), analytics={"build": "."})
-        with self.assertRaisesRegex(AssertionError, "Compose lacks Kafka"):
-            self.compose(services, with_kafka=True)
-
-
 class KubernetesBasicTests(unittest.TestCase):
     def manifests(self):
         labels = {"app": "catalog"}

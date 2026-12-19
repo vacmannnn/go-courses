@@ -15,6 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -573,6 +574,7 @@ class Compose:
         run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15)
         self.config = json.loads(run(self.prefix + ["config", "--format", "json"], cwd=source))
         self.roles = {}
+        self.services = None
         services = self.config.get("services", {})
         roles = ("catalog", "analytics") if with_kafka else ("catalog",)
         for role in roles:
@@ -582,8 +584,6 @@ class Compose:
         images = " ".join(str(service.get("image", "")) for service in services.values()).lower()
         for dependency in ("postgres", "redis"):
             require(dependency in images, "Compose lacks " + dependency)
-        if with_kafka:
-            require("kafka" in images or "redpanda" in images, "Compose lacks Kafka")
         # Only override the fixture URL; application ports and infrastructure come from the student's Compose.
         upstream_service = self.roles["catalog"]
         override = {"services": {upstream_service: {
@@ -594,12 +594,25 @@ class Compose:
         self.override.write_text(json.dumps(override))
         self.prefix += ["-f", str(self.override)]
 
-    def start(self):
+    def start(self, *, smoke=False):
         run(self.prefix + ["up", "-d", "--build", "--wait", "--wait-timeout", "120"], cwd=self.source, timeout=600)
-        self.base = self.http_base("catalog", expect_catalog)
+        if not smoke:
+            self.base = self.http_base("catalog", expect_catalog)
+            return self.base
+        self.services = run(self.prefix + ["ps", "--services", "--status", "running"], cwd=self.source).splitlines()
+        self.base = self.http_base("catalog", lambda url: 200 <= http(url + "/last-movie")[0] < 300)
         if "analytics" in self.roles:
-            self.analytics = self.http_base("analytics", lambda url: http(url + "/analytics/top-rated")[0] == 200)
+            self.analytics = self.http_base("analytics", lambda url: 200 <= http(url + "/analytics/top-rated")[0] < 300)
         return self.base
+
+    def running(self, *names):
+        for service in self.services:
+            image = self.config["services"][service].get("image", "").split("/")[-1].split(":")[0]
+            if image.lower().endswith(("-ui", "-exporter", "-console", "-connect")):
+                continue
+            if any(name in image.lower() or service.lower() == name for name in names):
+                return
+        raise AssertionError("No running Compose service for " + " or ".join(names))
 
     def http_base(self, role, ready):
         service = self.roles[role]
@@ -610,45 +623,21 @@ class Compose:
             published = run(self.prefix + ["port", service, str(target)], cwd=self.source).strip()
             base = "http://127.0.0.1:" + published.rsplit(":", 1)[-1]
             try:
-                eventually(lambda: ready(base), timeout=20)
+                # A single HTTP port needs no route-specific probe. Report bad routes in their own cases.
+                if self.services is not None and len(ports) == 1:
+                    eventually(lambda: http(base + "/")[0], timeout=20)
+                else:
+                    eventually(lambda: ready(base), timeout=20)
                 return base
-            except (AssertionError, OSError, ValueError):
+            except (AssertionError, OSError, ValueError, HTTPException):
                 continue
         raise AssertionError("No published port served the " + role + " HTTP API")
 
     def logs(self):
-        return run(self.prefix + ["logs", "--no-color", "--no-log-prefix"], cwd=self.source)
+        return run(self.prefix + ["logs", "--no-color", "--no-log-prefix", self.roles["catalog"]], cwd=self.source)
 
     def close(self):
         subprocess.run(self.prefix + ["down", "--volumes", "--remove-orphans"], cwd=self.source, capture_output=True, timeout=60)
-
-
-def observability_config(source, config):
-    images = " ".join(str(service.get("image", "")) for service in config.get("services", {}).values()).lower()
-    for name in ("prometheus", "grafana", "loki"):
-        require(name in images, "Compose lacks " + name)
-    require("alloy" in images or "promtail" in images, "Compose lacks a log collector (Alloy/Promtail)")
-    dashboards = {}
-    for path in source.rglob("*.json"):
-        if any(part in {"vendor", "testdata", ".git"} for part in path.parts):
-            continue
-        try:
-            doc = json.loads(path.read_text())
-        except (ValueError, OSError):
-            continue
-        if isinstance(doc, dict):
-            doc = doc.get("dashboard", doc)
-            if isinstance(doc, dict) and doc.get("title") and doc.get("panels"):
-                dashboards[doc["title"]] = doc
-    require(len(dashboards) >= 6, "Expected at least six distinct nonempty Grafana dashboards, got " + str(len(dashboards)))
-    provisioning = list(yaml_documents(source))
-    require(any(doc.get("providers") for doc in provisioning), "No Grafana dashboard provisioning providers")
-    require(any(doc.get("datasources") for doc in provisioning), "No Grafana datasource provisioning")
-
-
-def metrics(base, logs):
-    from observability import metrics as check_metrics
-    return check_metrics(base, logs)
 
 
 def evaluate(task, source):
@@ -656,15 +645,16 @@ def evaluate(task, source):
     number = int(task[4:])
     events = []
 
-    def case(name, action):
+    def case(name, action, *, stop=True):
         start = time.monotonic()
         try:
             detail = action()
             events.append({"Action": "pass", "Test": name, "Elapsed": time.monotonic() - start,
                            "Output": "PASS " + name + (": " + detail if isinstance(detail, str) else "") + "\n"})
-        except (AssertionError, OSError, ValueError, subprocess.SubprocessError, ImportError) as exc:
+        except (AssertionError, OSError, ValueError, HTTPException, subprocess.SubprocessError, ImportError) as exc:
             events.append({"Action": "fail", "Test": name, "Output": "FAIL {}: {}\n".format(name, exc)})
-            raise
+            if stop:
+                raise
 
     try:
         with tempfile.TemporaryDirectory(prefix="go-course-advanced-") as tmp, contextlib.ExitStack() as cleanup:
@@ -761,20 +751,16 @@ def evaluate(task, source):
                 case("TestCourseComposeConfig", lambda: stack.append(Compose(workspace, upstream, with_kafka=number == 10)))
                 compose = stack[0]
                 cleanup.callback(compose.close)
-                if number == 9:
-                    case("TestCourseObservabilityConfig", lambda: observability_config(workspace, compose.config))
-                case("TestCourseComposeBuildAndStartup", compose.start)
-                from catalog_http import catalog_api
-                if number == 10:
-                    from catalog_checks import search_analytics
-                    case("TestCourseSearchAnalytics", lambda: search_analytics(compose.base, compose.analytics))
+                if number in (9, 10):
+                    from smoke import check_stack
+                    case("TestCourseComposeBuildAndStartup", lambda: compose.start(smoke=True))
+                    check_stack(number, compose, lambda name, action: case(name, action, stop=False))
                 else:
+                    from catalog_http import catalog_api
+                    case("TestCourseComposeBuildAndStartup", compose.start)
                     case("TestCourseComposeAPI", lambda: catalog_api(compose.base))
-                    if number == 9:
-                        case("TestCourseHTMLSearch", lambda: web_ui(compose.base))
-                        case("TestCourseMetricsAndLogs", lambda: metrics(compose.base, compose.logs()))
                     case("TestCourseStudentTests", lambda: student_tests(modules, env))
-    except (AssertionError, OSError, ValueError, subprocess.SubprocessError, ImportError) as exc:
+    except (AssertionError, OSError, ValueError, HTTPException, subprocess.SubprocessError, ImportError) as exc:
         if not events or events[-1]["Action"] != "fail":
             events.append({"Action": "fail", "Test": "TestCourseInfrastructure", "Output": "FAIL: " + str(exc) + "\n"})
     failed = any(event["Action"] == "fail" for event in events)
