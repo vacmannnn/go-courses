@@ -75,15 +75,20 @@ class ComposeAPITests(unittest.TestCase):
         self.assertEqual(override["catalog-service"]["environment"]["MOVIE_BASE_URL"],
                          "http://host.docker.internal:12345")
 
-    def test_task10_compose_passes_fixture_url_to_downloader(self):
-        services = dict(self.services(), downloader={"build": "."}, broker={"image": "redpandadata/redpanda"})
+    def test_task10_compose_passes_fixture_url_only_to_catalog(self):
+        services = dict(self.services(), analytics={"build": "."}, broker={"image": "redpandadata/redpanda"})
         override = self.compose(services, with_kafka=True)
-        self.assertEqual(set(override), {"downloader"})
-        self.assertEqual(override["downloader"]["environment"]["MOVIE_BASE_URL"],
+        self.assertEqual(set(override), {"catalog-service"})
+        self.assertEqual(override["catalog-service"]["environment"]["MOVIE_BASE_URL"],
                          "http://host.docker.internal:12345")
 
+    def test_task10_ignores_database_with_analytics_in_name(self):
+        services = dict(self.services(), analytics={"build": "."}, broker={"image": "apache/kafka"})
+        services["analytics-db"] = services.pop("postgres")
+        self.assertEqual(set(self.compose(services, with_kafka=True)), {"catalog-service"})
+
     def test_task10_still_requires_broker(self):
-        services = dict(self.services(), downloader={"build": "."})
+        services = dict(self.services(), analytics={"build": "."})
         with self.assertRaisesRegex(AssertionError, "Compose lacks Kafka"):
             self.compose(services, with_kafka=True)
 

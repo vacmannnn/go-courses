@@ -181,7 +181,7 @@ class Docker:
     def __init__(self):
         self.containers = []
         self.env = {}
-        self.pg = self.redis = self.kafka = None
+        self.pg = self.redis = None
         run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15)
 
     def start(self, image, port, environment=None, command=None, fixed_port=None):
@@ -209,19 +209,6 @@ class Docker:
             self.redis, port = self.start("redis:7-alpine", 6379)
             eventually(lambda: self.exec(self.redis, "redis-cli", "PING").strip() == "PONG")
             self.env["REDIS_ADDR"] = "127.0.0.1:" + str(port)
-        if number == 10:
-            port = free_port()
-            self.kafka, _ = self.start("docker.redpanda.com/redpandadata/redpanda:v26.2.4", port,
-                command=["redpanda", "start", "--mode", "dev-container", "--smp", "1",
-                         "--kafka-addr", "0.0.0.0:" + str(port), "--advertise-kafka-addr", "127.0.0.1:" + str(port)], fixed_port=port)
-            self.brokers = "127.0.0.1:" + str(port)
-            eventually(lambda: self.rpk("cluster", "info"), timeout=90)
-            for topic in ("movie_download_tasks", "movie_downloaded"):
-                self.rpk("topic", "create", topic)
-            self.env["KAFKA_BROKERS"] = self.brokers
-
-    def rpk(self, *args, input=None):
-        return self.exec(self.kafka, "rpk", *args, "-X", "brokers=" + self.brokers, input=input)
 
     def sql(self, query):
         return self.exec(self.pg, "psql", "-X", "-U", "course", "-d", "movies", "-tA", "-v", "ON_ERROR_STOP=1", "-c", query).strip()
@@ -270,35 +257,23 @@ class Apps:
                         if labels and labels != {"task" + str(number)}:
                             continue
                         self.entries.append((module, directory))
-        if number < 10:
-            require(len(self.entries) == 1, "Expected one main package, found " + repr(self.entries))
-            self.catalog, self.downloader = self.entries[0], None
-        else:
-            self.catalog = self.find("catalog")
-            self.downloader = self.find("downloader")
+        require(len(self.entries) == 1, "Expected one main package, found " + repr(self.entries))
+        self.catalog = self.entries[0]
         self.binaries = {}
         for entry in self.entries:
             binary = workspace / ("app-" + uuid.uuid4().hex)
             run(["go", "build", "-o", binary, "./" + entry[1].relative_to(entry[0]).as_posix()], cwd=entry[0], env=env)
             self.binaries[entry] = binary
 
-    def find(self, role):
-        matches = [entry for entry in self.entries if any(role in part.lower() for part in entry[1].relative_to(self.workspace).parts)]
-        require(len(matches) == 1, "Expected one {} main package, found {}".format(role, matches))
-        return matches[0]
-
     def start(self, expected_movies=None):
         port = free_port()
         self.base = "http://127.0.0.1:" + str(port)
         env = dict(self.env, HTTP_ADDR="127.0.0.1:" + str(port), MOVIE_BASE_URL=self.upstream.url)
-        # Downloader is ready to consume before the catalog publishes startup work.
-        order = ([self.downloader] if self.downloader else []) + [self.catalog]
-        for entry in order:
-            logfile = tempfile.TemporaryFile(mode="w+t")
-            self.logfiles.append(logfile)
-            process = subprocess.Popen([str(self.binaries[entry])], cwd=entry[0], env=env,
-                                       stdout=logfile, stderr=subprocess.STDOUT)
-            self.processes.append(process)
+        logfile = tempfile.TemporaryFile(mode="w+t")
+        self.logfiles.append(logfile)
+        process = subprocess.Popen([str(self.binaries[self.catalog])], cwd=self.catalog[0], env=env,
+                                   stdout=logfile, stderr=subprocess.STDOUT)
+        self.processes.append(process)
         try:
             eventually(lambda: expect_catalog(self.base, expected_movies), timeout=45)
         except AssertionError as exc:
@@ -599,19 +574,18 @@ class Compose:
         self.config = json.loads(run(self.prefix + ["config", "--format", "json"], cwd=source))
         self.roles = {}
         services = self.config.get("services", {})
-        roles = ("catalog", "downloader") if with_kafka else ("catalog",)
+        roles = ("catalog", "analytics") if with_kafka else ("catalog",)
         for role in roles:
-            names = [name for name in services if role in name]
-            require(len(names) == 1, "Compose must have one " + role + " service")
+            names = [name for name, spec in services.items() if role in name and spec.get("build")]
+            require(len(names) == 1, "Compose must have one " + role + " service with build")
             self.roles[role] = names[0]
-            require(services[names[0]].get("build"), role + " must be built from its Dockerfile")
         images = " ".join(str(service.get("image", "")) for service in services.values()).lower()
         for dependency in ("postgres", "redis"):
             require(dependency in images, "Compose lacks " + dependency)
         if with_kafka:
             require("kafka" in images or "redpanda" in images, "Compose lacks Kafka")
         # Only override the fixture URL; application ports and infrastructure come from the student's Compose.
-        upstream_service = self.roles["downloader" if with_kafka else "catalog"]
+        upstream_service = self.roles["catalog"]
         override = {"services": {upstream_service: {
             "environment": {"MOVIE_BASE_URL": "http://host.docker.internal:" + str(upstream.port)},
             "extra_hosts": ["host.docker.internal:host-gateway"],
@@ -622,20 +596,25 @@ class Compose:
 
     def start(self):
         run(self.prefix + ["up", "-d", "--build", "--wait", "--wait-timeout", "120"], cwd=self.source, timeout=600)
-        ports = self.config["services"][self.roles["catalog"]].get("ports", [])
-        require(ports, "catalog must publish its HTTP port in Compose")
+        self.base = self.http_base("catalog", expect_catalog)
+        if "analytics" in self.roles:
+            self.analytics = self.http_base("analytics", lambda url: http(url + "/analytics/top-rated")[0] == 200)
+        return self.base
+
+    def http_base(self, role, ready):
+        service = self.roles[role]
+        ports = self.config["services"][service].get("ports", [])
+        require(ports, role + " must publish its HTTP port in Compose")
         for port in ports:
             target = port.get("target") if isinstance(port, dict) else str(port).rsplit(":", 1)[-1]
-            published = run(self.prefix + ["port", self.roles["catalog"], str(target)], cwd=self.source).strip()
-            hostport = published.rsplit(":", 1)[-1]
-            base = "http://127.0.0.1:" + hostport
+            published = run(self.prefix + ["port", service, str(target)], cwd=self.source).strip()
+            base = "http://127.0.0.1:" + published.rsplit(":", 1)[-1]
             try:
-                eventually(lambda: expect_catalog(base), timeout=20)
-                self.base = base
+                eventually(lambda: ready(base), timeout=20)
                 return base
             except (AssertionError, OSError, ValueError):
                 continue
-        raise AssertionError("No published catalog port served the movie HTTP API")
+        raise AssertionError("No published port served the " + role + " HTTP API")
 
     def logs(self):
         return run(self.prefix + ["logs", "--no-color", "--no-log-prefix"], cwd=self.source)
@@ -710,7 +689,7 @@ def evaluate(task, source):
                             "Expected all five HTTP regressions to run")
                 case("TestCourseHTTPRegression", regression)
                 case("TestCourseStudentTests", lambda: student_tests(modules, env))
-            elif number in (5, 6, 8, 10):
+            elif number in (5, 6, 8):
                 docker = Docker()
                 cleanup.callback(docker.close)
                 case("TestCourseDependencies", lambda: docker.services(number))
@@ -735,22 +714,18 @@ def evaluate(task, source):
                     with upstream.lock:
                         require(len(upstream.requests) == before, "User API called external upstream instead of PostgreSQL")
                     upstream.offline = False
-                if number != 10:
-                    case("TestCourseAPIReadsDatabase", offline_reads)
+                case("TestCourseAPIReadsDatabase", offline_reads)
                 if number == 6:
                     case("TestCourseRedisIndexAndRebuild", lambda: task6_index(apps, docker))
                     case("TestCourseSearchReadsPostgres", lambda: task6_database_source(apps, docker))
                     case("TestCourseSearchContract", lambda: task6_search_contract(apps.base))
                     case("TestCourseSearchFields", lambda: search(apps.base))
                     case("TestCourseRedisTTL", lambda: cache(apps.base, docker))
-                if number in (8, 10):
+                if number == 8:
                     from catalog_http import catalog_api
                     from catalog_checks import basic_cache
                     case("TestCourseCatalogAPI", lambda: catalog_api(apps.base))
                     case("TestCourseRedisCache", lambda: basic_cache(apps.base, docker))
-                if number == 10:
-                    from catalog_checks import kafka_flow
-                    case("TestCourseKafkaFlow", lambda: kafka_flow(docker))
                 def restart():
                     apps.stop()
                     apps.start()
@@ -772,7 +747,7 @@ def evaluate(task, source):
                                 results = films(apps.base, "/search?" + urllib.parse.urlencode({"q": term}))
                                 expect_search(results, [extended[movie_id - 1]])
                         case("TestCourseIncrementalSearchIndex", new_movie_search)
-                if number in (8, 10):
+                if number == 8:
                     case("TestCourseHTMLSearch", lambda: web_ui(apps.base))
                 case("TestCourseStudentCoverage" if number == 8 else "TestCourseStudentTests",
                      lambda: student_tests(modules, dict(env, MOVIE_BASE_URL=upstream.url), coverage=number == 8))
@@ -783,18 +758,22 @@ def evaluate(task, source):
                     case("TestCourseKubernetesManifests", lambda: kubernetes(workspace))
                 # Construction is inside a named case so configuration failures are reported.
                 stack = []
-                case("TestCourseComposeConfig", lambda: stack.append(Compose(workspace, upstream, with_kafka=False)))
+                case("TestCourseComposeConfig", lambda: stack.append(Compose(workspace, upstream, with_kafka=number == 10)))
                 compose = stack[0]
                 cleanup.callback(compose.close)
                 if number == 9:
                     case("TestCourseObservabilityConfig", lambda: observability_config(workspace, compose.config))
                 case("TestCourseComposeBuildAndStartup", compose.start)
                 from catalog_http import catalog_api
-                case("TestCourseComposeAPI", lambda: catalog_api(compose.base))
-                if number == 9:
-                    case("TestCourseHTMLSearch", lambda: web_ui(compose.base))
-                    case("TestCourseMetricsAndLogs", lambda: metrics(compose.base, compose.logs()))
-                case("TestCourseStudentTests", lambda: student_tests(modules, env))
+                if number == 10:
+                    from catalog_checks import search_analytics
+                    case("TestCourseSearchAnalytics", lambda: search_analytics(compose.base, compose.analytics))
+                else:
+                    case("TestCourseComposeAPI", lambda: catalog_api(compose.base))
+                    if number == 9:
+                        case("TestCourseHTMLSearch", lambda: web_ui(compose.base))
+                        case("TestCourseMetricsAndLogs", lambda: metrics(compose.base, compose.logs()))
+                    case("TestCourseStudentTests", lambda: student_tests(modules, env))
     except (AssertionError, OSError, ValueError, subprocess.SubprocessError, ImportError) as exc:
         if not events or events[-1]["Action"] != "fail":
             events.append({"Action": "fail", "Test": "TestCourseInfrastructure", "Output": "FAIL: " + str(exc) + "\n"})

@@ -1,4 +1,4 @@
-"""Basic regression checks for homework 8–9; no student implementation fixtures."""
+"""Basic regression checks for homework 8–10; no student implementation fixtures."""
 from pathlib import Path
 import sys
 import tempfile
@@ -10,21 +10,26 @@ import advanced
 import catalog_checks
 
 
-class KafkaFlowTests(unittest.TestCase):
-    def test_messages_in_both_topics(self):
-        docker = mock.Mock()
-        docker.rpk.side_effect = ['{"last_id":0}', '{"id":1,"title":"Solaris","year":1972,"director":"Andrei Tarkovsky"}']
-        catalog_checks.kafka_flow(docker)
-        self.assertEqual(docker.rpk.call_args_list, [
-            mock.call("topic", "consume", topic, "-n", "1", "-o", "start", "-f", "%v")
-            for topic in ("movie_download_tasks", "movie_downloaded")])
+class SearchAnalyticsTests(unittest.TestCase):
+    def test_search_reaches_both_reports_after_delay(self):
+        calls = []
 
-    def test_missing_message_fails(self):
-        for responses in (("",), ('{"last_id":0}', " ")):
-            docker = mock.Mock()
-            docker.rpk.side_effect = responses
-            with self.subTest(responses=responses), self.assertRaisesRegex(AssertionError, "No message"):
-                catalog_checks.kafka_flow(docker)
+        def response(url):
+            calls.append(url)
+            if url.startswith("http://catalog/search?q="):
+                return 200, {}, "[]"
+            return 200, {}, "[]" if len(calls) == 2 else calls[0].split("=")[1]
+
+        with mock.patch.object(advanced, "http", side_effect=response):
+            catalog_checks.search_analytics("http://catalog", "http://analytics")
+        self.assertEqual(calls[1:], ["http://analytics/analytics/popular-searches"] * 2 +
+                         ["http://analytics/analytics/empty-searches"])
+
+    def test_unrelated_report_fails(self):
+        with mock.patch.object(advanced, "http", return_value=(200, {}, "[]")), \
+                mock.patch.object(advanced, "eventually", side_effect=lambda action: action()), \
+                self.assertRaisesRegex(AssertionError, "Missing search"):
+            catalog_checks.search_analytics("http://catalog", "http://analytics")
 
 
 class BasicCacheTests(unittest.TestCase):
